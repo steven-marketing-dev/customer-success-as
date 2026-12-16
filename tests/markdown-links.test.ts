@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { renderMarkdown } from "../src/lib/markdown-inline";
+import { markdownToPlainText, renderMarkdown } from "../src/lib/markdown-inline";
 import { dropRepeatedClosingLinks } from "../src/lib/article-links";
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
@@ -76,4 +76,11 @@ test("answers without repeated links are left alone", () => {
     `For more information about roles, ask an admin.\n\n1. One\n2. Two`,
     `[Guide](${GUIDE}) first.\n\nThen [Guide](${GUIDE}) again in the steps.`,
   ]) assert.equal(dropRepeatedClosingLinks(a), a);
+});
+
+test("an email link renders as a link", () => {
+  const html = renderMarkdown("Write to [support@example.com](mailto:support@example.com) first.");
+  assert.deepEqual(hrefs(html), ["mailto:support@example.com"]);
+  assert.ok(html.includes(">support@example.com</a> first."));
+  assert.equal(markdownToPlainText("Write to [support@example.com](mailto:support@example.com)."), "Write to support@example.com.");
 });
