@@ -16,7 +16,7 @@ export function renderMarkdown(text: string): string {
   const stash = (part: string) => `\u0000${stashed.push(part) - 1}\u0000`;
   const openTag = (url: string) => `<a href="${url}" target="_blank" rel="noopener noreferrer" class="agent-link">`;
   html = html.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^)\s"]+)\)|(?<!\]\()https?:\/\/(?:(?!&lt;|&gt;)[^\s"'*`\u0000])+/g,
+    /\[([^\]]+)\]\(((?:https?:\/\/|mailto:)[^)\s"]+)\)|(?<!\]\()https?:\/\/(?:(?!&lt;|&gt;)[^\s"'*`\u0000])+/g,
     (match, label?: string, url?: string) => {
       if (label && url) return `${stash(openTag(url))}${label === url ? stash(label) : label}</a>`;
       // Punctuation after a bare URL belongs to the sentence, and so does a ")" it didn't open
@@ -97,6 +97,7 @@ export function markdownToPlainText(text: string): string {
     .replace(/```\w*\n([\s\S]*?)```/g, (_m, code) => code.trimEnd())
     .replace(/`([^`]+)`/g, "$1")
     .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, (_m, label, url) => (label === url ? url : `${label} (${url})`))
+    .replace(/\[([^\]]+)\]\(mailto:([^)\s"]+)\)/g, (_m, label, email) => (label === email ? email : `${label} (${email})`))
     .replace(/\*{3}(.+?)\*{3}/g, "$1")
     .replace(/_{3}(.+?)_{3}/g, "$1")
     .replace(/\*{2}(.+?)\*{2}/g, "$1")
