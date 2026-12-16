@@ -6,6 +6,7 @@ import { streamChat, type ChatMessage } from "@/lib/ai/provider";
 import { groundingRules } from "@/lib/ai/groundingRules";
 import { requireAuth } from "@/lib/auth";
 import { detectReportUrls, fetchReportData, formatReportContext } from "@/lib/report-fetcher";
+import { dropRepeatedClosingLinks } from "@/lib/article-links";
 import { sanitizeCalendlyLinks } from "@/lib/calendly";
 
 export const maxDuration = 60;
@@ -251,10 +252,11 @@ Additional rules:
 - Reference official documentation (Articles) for how-to content and feature explanations
 - Reference support Q&A entries for real customer interactions and resolutions
 - IMPORTANT: Reference documents (marked [REF:N]) contain authoritative training materials and product manuals. When they contain information relevant to the question, you MUST use that information and cite the section ID. They are the most reliable source for assessment methodology, trait definitions, scoring interpretation, and validation procedures.
-- ARTICLE LINKS: When articles are provided in the DOCUMENTATION section below, you MUST reference at least one. At the END of your response (before the SOURCES/REFS/ARTICLES lines), add a brief closing line with article links:
+- ARTICLE LINKS: When articles are provided in the DOCUMENTATION section below, you MUST link at least one. Link each article only once in the whole response: if your answer already links an article, do NOT link it again in a closing line, and skip the closing line when it has nothing new to add. Otherwise, at the END of your response (before the SOURCES/REFS/ARTICLES lines), add a brief closing line with the article links that are not in the answer yet:
   - For 1 article: "For more details, see [Article Title](URL)."
   - For 2+ articles: "For more information, here are some helpful articles:" followed by a list: - [Article Title](URL)
-  Use ONLY articles provided in the DOCUMENTATION section. The article URLs are in each article's header line as [Article:ID] Title URL. This section is REQUIRED whenever articles are available in the context — do not skip it.
+  Use ONLY articles provided in the DOCUMENTATION section. The article URLs are in each article's header line as [Article:ID] Title URL.
+- LINKS: Write every link as [text](URL) with a short descriptive text. Never show a bare URL, and never use the same link twice.
 - CITATION RULES: At the very end of your response (AFTER the helpful articles section if present), output these three lines exactly. You MUST cite every source you drew information from — do not leave a citation list empty if you used that source type:
   SOURCES:[id1,id2,...] (IDs of Q&A entries [ID:N] you used, or SOURCES:[] if none)
   REFS:[id1,id2,...] (IDs of reference document sections [REF:N] you used, or REFS:[] if none)
@@ -314,7 +316,7 @@ ${pdfReportContext}
 ASSESSMENT REPORT ANALYSIS INSTRUCTIONS:
 The user uploaded a PDF assessment report. Cross-reference the scores above against the REFERENCE DOCUMENTS which contain official scoring methodology and trait definitions. Explain HOW trait scores map to the overall recommendation — some traits are weighted more heavily or have "red flag" thresholds. Cite actual scores from the report and methodology from ref docs when explaining.` : ""}
 ${articlesContext ? `
---- DOCUMENTATION (${articles.length} public KB article${articles.length !== 1 ? "s" : ""} — you MUST link at least one below your answer) ---
+--- DOCUMENTATION (${articles.length} public KB article${articles.length !== 1 ? "s" : ""} — you MUST link at least one, once, in your answer) ---
 ${articlesContext}
 --- END DOCUMENTATION ---` : ""}
 ${processCardsContext ? `
@@ -380,7 +382,7 @@ ${context}
           : [];
 
         // Strip SOURCES, REFS, ARTICLES, and VIDEOS lines from the answer
-        const cleanAnswer = sanitizeCalendlyLinks(
+        const cleanAnswer = dropRepeatedClosingLinks(sanitizeCalendlyLinks(
           fullText
             .replace(/\n?SOURCES:\s*\[[^\]]*\]/gm, "")
             .replace(/\n?REFS:\s*\[[^\]]*\]/gm, "")
@@ -388,7 +390,7 @@ ${context}
             .replace(/\n?VIDEOS:\s*\[[^\]]*\]/gm, "")
             .trim(),
           currentUser?.calendly_url
-        );
+        ));
 
         // Extract relevant excerpts from cited content by finding the best-matching paragraph
         function extractExcerpt(content: string, answer: string): string {

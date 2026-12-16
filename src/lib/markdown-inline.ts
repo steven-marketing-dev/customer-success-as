@@ -2,6 +2,7 @@
  *  Shared between the teammate AgentPanel and the external embed/chat widget. */
 export function renderMarkdown(text: string): string {
   let html = text
+    .replace(/\u0000/g, "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;");
@@ -9,7 +10,30 @@ export function renderMarkdown(text: string): string {
   html = html.replace(/```\w*\n([\s\S]*?)```/g, (_m, code) => code.trimEnd());
   html = html.replace(/`([^`]+)`/g, "$1");
 
-  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" class="agent-link">$1</a>');
+  // Links, in one pass so a URL is never linked twice: [text](url) first, then a bare URL. They are
+  // set aside until the end so the emphasis rules below can't touch a "_" or "*" inside a URL.
+  const stashed: string[] = [];
+  const stash = (part: string) => `\u0000${stashed.push(part) - 1}\u0000`;
+  const openTag = (url: string) => `<a href="${url}" target="_blank" rel="noopener noreferrer" class="agent-link">`;
+  html = html.replace(
+    /\[([^\]]+)\]\((https?:\/\/[^)\s"]+)\)|(?<!\]\()https?:\/\/(?:(?!&lt;|&gt;)[^\s"'*`\u0000])+/g,
+    (match, label?: string, url?: string) => {
+      if (label && url) return `${stash(openTag(url))}${label === url ? stash(label) : label}</a>`;
+      // Punctuation after a bare URL belongs to the sentence, and so does a ")" it didn't open
+      let end = match.length;
+      while (end > 0) {
+        const last = match[end - 1];
+        const head = match.slice(0, end);
+        const unopened = last === ")" && head.split(")").length > head.split("(").length;
+        if (!unopened && !/[.,;:!?\]]/.test(last)) break;
+        end--;
+      }
+      const bare = match.slice(0, end);
+      // A made-up address in an example ("https://yourcompany.com/webhook") stays as text
+      if (/^https?:\/\/(?:www\.)?(?:your|example)/i.test(bare)) return stash(bare) + match.slice(end);
+      return stash(`${openTag(bare)}${bare}</a>`) + match.slice(end);
+    },
+  );
 
   html = html.replace(/\*{3}(.+?)\*{3}/g, "<strong><em>$1</em></strong>");
   html = html.replace(/_{3}(.+?)_{3}/g, "<strong><em>$1</em></strong>");
@@ -61,7 +85,7 @@ export function renderMarkdown(text: string): string {
   if (inUl) result.push("</ul>");
   if (inOl) result.push("</ol>");
 
-  return result.join("");
+  return result.join("").replace(/\u0000(\d+)\u0000/g, (_m, i) => stashed[Number(i)]);
 }
 
 /** Plain-text version of an agent answer for the clipboard: drops the internal

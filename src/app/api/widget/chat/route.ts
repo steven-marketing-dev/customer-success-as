@@ -6,6 +6,7 @@ import { getDb, type QAPair } from "@/lib/db/index";
 import { streamChat, type ChatMessage } from "@/lib/ai/provider";
 import { groundingRules } from "@/lib/ai/groundingRules";
 import { corsHeaders, resolveInstallation, checkAndRecordRate, hashIp, extractClientIp, readWidgetContext } from "@/lib/widget-auth";
+import { dropRepeatedClosingLinks } from "@/lib/article-links";
 import { sanitizeCalendlyLinks, withWidgetUtm } from "@/lib/calendly";
 import { isKnowledgeGapAnswer } from "@/lib/widget-gaps";
 
@@ -168,10 +169,11 @@ Additional rules:
 - Reference documentation (Articles) for how-to content and feature explanations
 - Reference documents (marked [REF:N]) contain authoritative training materials. Use them when relevant.
 - Do not reference internal processes, teammate workflows, or anything that sounds like it's meant for support staff rather than end users
-- ARTICLE LINKS: When articles are provided in the DOCUMENTATION section below, you MUST reference at least one. At the END of your response (before the SOURCES/REFS/ARTICLES lines), add a brief closing line with article links:
+- ARTICLE LINKS: When articles are provided in the DOCUMENTATION section below, you MUST link at least one. Link each article only once in the whole response: if your answer already links an article, do NOT link it again in a closing line, and skip the closing line when it has nothing new to add. Otherwise, at the END of your response (before the SOURCES/REFS/ARTICLES lines), add a brief closing line with the article links that are not in the answer yet:
   - For 1 article: "For more details, see [Article Title](URL)."
   - For 2+ articles: "For more information, here are some helpful articles:" followed by a list: - [Article Title](URL)
   Use ONLY articles provided in the DOCUMENTATION section. The article URLs are in each article's header line as [Article:ID] Title URL.
+- LINKS: Write every link as [text](URL) with a short descriptive text. Never show a bare URL, and never use the same link twice.
 - CITATION RULES: At the very end of your response (AFTER the helpful articles section if present), output these four lines exactly:
   SOURCES:[id1,id2,...] (IDs of Q&A entries [ID:N] you used, or SOURCES:[] if none)
   REFS:[id1,id2,...] (IDs of reference document sections [REF:N] you used, or REFS:[] if none)
@@ -210,7 +212,7 @@ ${refDocsContext ? `
 ${refDocsContext}
 --- END REFERENCE DOCUMENTS ---` : ""}
 ${articlesContext ? `
---- DOCUMENTATION (${articles.length} public KB article${articles.length !== 1 ? "s" : ""} — you MUST link at least one below your answer) ---
+--- DOCUMENTATION (${articles.length} public KB article${articles.length !== 1 ? "s" : ""} — you MUST link at least one, once, in your answer) ---
 ${articlesContext}
 --- END DOCUMENTATION ---` : ""}
 ${processCardsContext ? `
@@ -262,7 +264,7 @@ ${context}
           : [];
         const citedVideos = usedVideoIds.length > 0 ? processCards.filter((pc) => usedVideoIds.includes(pc.id)) : [];
 
-        const cleanAnswer = sanitizeCalendlyLinks(
+        const cleanAnswer = dropRepeatedClosingLinks(sanitizeCalendlyLinks(
           fullText
             .replace(/\n?SOURCES:\s*\[[^\]]*\]/gm, "")
             .replace(/\n?REFS:\s*\[[^\]]*\]/gm, "")
@@ -270,7 +272,7 @@ ${context}
             .replace(/\n?VIDEOS:\s*\[[^\]]*\]/gm, "")
             .trim(),
           calendlyUrl
-        );
+        ));
 
         const doneArticles = citedArticles.map((a) => ({ id: a.id, title: a.title, url: a.url, category: a.category }));
         const doneVideos = citedVideos.map((v) => ({ id: v.id, title: v.title, loom_url: v.loom_url, summary: v.summary }));
