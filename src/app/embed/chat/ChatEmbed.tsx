@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useRef, useEffect, useCallback, useMemo, FormEvent } from "react";
+import { useState, useRef, useEffect, useCallback, useMemo, FormEvent, MouseEvent } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   Send, Loader2, X, Star, ExternalLink, HelpCircle, MessageSquare, Mail, Calendar, BookOpen,
   ChevronLeft, ChevronRight, Check,
 } from "lucide-react";
 import { renderMarkdown } from "@/lib/markdown-inline";
+import { articleForLink, articlesWithoutLink } from "@/lib/article-links";
 import { withWidgetUtm } from "@/lib/calendly";
 
 interface ArticleRef {
@@ -618,12 +619,22 @@ function MessageBubble({ msg, color, widgetKey, visitor, canFollowUp, userQuesti
     );
   }
 
+  const html = renderMarkdown(msg.content);
+  const buttons = msg.streaming ? [] : articlesWithoutLink(html, msg.articles ?? []);
+
+  // A click on an article link inside the text counts like a click on its button (DIS-616)
+  const onTextClick = (e: MouseEvent<HTMLDivElement>) => {
+    const link = (e.target as Element).closest?.("a");
+    const article = link && articleForLink(link.getAttribute("href") ?? "", msg.articles ?? []);
+    if (article) reportArticleClick(widgetKey, msg.questionId ?? null, article, visitor);
+  };
+
   return (
     <div className="flex justify-start">
       <div className="max-w-[90%] space-y-2 w-full">
         <div className="rounded-2xl rounded-tl-sm px-3.5 py-2.5 bg-slate-50 border border-slate-200 text-sm text-slate-800 agent-markdown leading-relaxed">
           {msg.content ? (
-            <div dangerouslySetInnerHTML={{ __html: renderMarkdown(msg.content) }} />
+            <div onClick={onTextClick} dangerouslySetInnerHTML={{ __html: html }} />
           ) : (
             msg.streaming && (
               <span className="inline-flex gap-1 items-center text-slate-400">
@@ -636,9 +647,9 @@ function MessageBubble({ msg, color, widgetKey, visitor, canFollowUp, userQuesti
           )}
         </div>
 
-        {!msg.streaming && msg.articles && msg.articles.length > 0 && (
+        {buttons.length > 0 && (
           <div className="space-y-1">
-            {msg.articles.map((a) => (
+            {buttons.map((a) => (
               <a
                 key={a.id}
                 href={a.url}

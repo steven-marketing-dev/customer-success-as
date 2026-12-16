@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { markdownToPlainText, renderMarkdown } from "../src/lib/markdown-inline";
-import { dropRepeatedClosingLinks } from "../src/lib/article-links";
+import { articleForLink, articlesWithoutLink, dropRepeatedClosingLinks } from "../src/lib/article-links";
 
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
 const DOC = "https://myaccount.discovered.ai/api-documentation";
@@ -83,4 +83,21 @@ test("an email link renders as a link", () => {
   assert.deepEqual(hrefs(html), ["mailto:support@example.com"]);
   assert.ok(html.includes(">support@example.com</a> first."));
   assert.equal(markdownToPlainText("Write to [support@example.com](mailto:support@example.com)."), "Write to support@example.com.");
+});
+
+test("the widget hides an article's button only when the text has a link to it", () => {
+  const guide = { id: 1, url: GUIDE };
+  const other = { id: 2, url: "https://knowledge-base.discovered.ai/en/article/webhooks?a=1&b=2" };
+  const left = (text: string) => articlesWithoutLink(renderMarkdown(text), [guide, other]).map((a) => a.id);
+  assert.deepEqual(left(`See [the guide](${GUIDE}).`), [2]);
+  assert.deepEqual(left(`See ${GUIDE}/.`), [2]);
+  assert.deepEqual(left(`[a](${GUIDE.toUpperCase().replace("HTTPS", "https")}) and [b](${other.url})`), []);
+  assert.deepEqual(left(`The guide explains it. [Docs](${DOC})`), [1, 2]);
+  assert.deepEqual(left(`See [the guide](${GUIDE}-2).`), [1, 2]);
+});
+
+test("only a link to a cited article counts as an article click", () => {
+  const guide = { id: 1, url: GUIDE };
+  assert.equal(articleForLink(`${GUIDE}/`, [guide]), guide);
+  for (const href of [DOC, "mailto:support@discovered.ai", "https://calendly.com/x", ""]) assert.equal(articleForLink(href, [guide]), undefined);
 });

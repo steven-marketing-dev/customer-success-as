@@ -63,3 +63,17 @@ export function dropRepeatedClosingLinks(answer: string): string {
 
   return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
+
+/** What the widget shows and counts for one answer: the articles the rendered text already links
+ *  don't need their own button, so only the rest is returned. It reads the rendered HTML, not the
+ *  markdown, so a button is hidden only when there is a link the visitor can really click. */
+export function articlesWithoutLink<T extends { url: string }>(answerHtml: string, articles: T[]): T[] {
+  const linked = new Set([...answerHtml.matchAll(/ href="([^"]+)"/g)].map((m) => normalize(m[1].replace(/&amp;/g, "&"))));
+  return articles.filter((a) => !linked.has(normalize(a.url)));
+}
+
+/** The article a link in the answer points to, if any (API docs, Calendly and email links don't count). */
+export function articleForLink<T extends { url: string }>(href: string, articles: T[]): T | undefined {
+  const url = normalize(href);
+  return articles.find((a) => normalize(a.url) === url);
+}
