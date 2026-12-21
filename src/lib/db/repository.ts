@@ -1,6 +1,7 @@
 import type Database from "better-sqlite3";
 import crypto from "crypto";
 import { getDb, type WidgetHubspotTicket, type Ticket, type QAPair, type Category, type SyncState, type Term, type KBArticle, type CorrectionLog, type BehavioralCard, type RefDoc, type RefDocSection, type User, type Conversation, type ChatMessage, type MessageRating, type ProcessCard, type TourCompletion, type GmailToken, type WidgetInstallation, type WidgetRating, type WidgetQuestion, type WidgetArticleClick, type ClarityMetric, type WidgetEventType, type WidgetVisitorContext, type WidgetMeeting, type WidgetReportSend } from "./index";
+import { isInternalTestSession } from "@/lib/widget-test";
 
 function normalizeQuestion(q: string): string {
   return q.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, " ").trim().slice(0, 200);
@@ -1699,8 +1700,8 @@ export class Repository {
   }, ctx?: WidgetVisitorContext): number | null {
     try {
       const info = this.db.prepare(
-        `INSERT INTO widget_questions (installation_id, exchange_id, question, question_norm, answer, articles_json, ip_hash, status, session_id, user_email, account)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO widget_questions (installation_id, exchange_id, question, question_norm, answer, articles_json, ip_hash, status, session_id, user_email, account, is_internal_test)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         data.installation_id,
         data.exchange_id,
@@ -1713,6 +1714,7 @@ export class Repository {
         ctx?.session_id ?? null,
         ctx?.user_email ?? null,
         ctx?.account ?? null,
+        isInternalTestSession(ctx?.session_id) ? 1 : 0,
       );
       return Number(info.lastInsertRowid);
     } catch {
@@ -1758,11 +1760,12 @@ export class Repository {
       SELECT question_norm,
         (SELECT question FROM widget_questions wq2
           WHERE wq2.installation_id = wq.installation_id AND wq2.question_norm = wq.question_norm
+            AND wq2.is_internal_test = 0
           ORDER BY created_at DESC LIMIT 1) as sample_question,
         COUNT(*) as count,
         MAX(created_at) as last_asked_at
       FROM widget_questions wq
-      WHERE installation_id = ? AND created_at >= ?
+      WHERE installation_id = ? AND created_at >= ? AND is_internal_test = 0
       GROUP BY question_norm
       ORDER BY count DESC, last_asked_at DESC
       LIMIT ?
@@ -1817,7 +1820,7 @@ export class Repository {
       )
       SELECT d.day,
         (SELECT COUNT(*) FROM widget_questions WHERE installation_id = ? AND created_at >= ?
-          AND date(created_at, 'unixepoch') = d.day) as questions,
+          AND is_internal_test = 0 AND date(created_at, 'unixepoch') = d.day) as questions,
         (SELECT COUNT(*) FROM widget_ratings WHERE installation_id = ? AND created_at >= ?
           AND date(created_at, 'unixepoch') = d.day) as ratings,
         (SELECT COUNT(*) FROM widget_article_clicks WHERE installation_id = ? AND created_at >= ?
@@ -2623,9 +2626,9 @@ export class Repository {
     }
   }
 
-  /** Widget question texts in [start, end), for comparing topics with the previous period. */
+  /** Widget question texts in [start, end), for comparing topics with the previous period. Our tests are left out. */
   listWidgetQuestionTexts(start: number, end: number): string[] {
-    return (this.db.prepare("SELECT question FROM widget_questions WHERE created_at >= ? AND created_at < ?").all(start, end) as Array<{ question: string }>)
+    return (this.db.prepare("SELECT question FROM widget_questions WHERE created_at >= ? AND created_at < ? AND is_internal_test = 0").all(start, end) as Array<{ question: string }>)
       .map((r) => r.question);
   }
 
@@ -2729,10 +2732,14 @@ export class Repository {
     `).get(installationId, exchangeId, reason);
   }
 
-  /** All widget records in [start, end), for every installation. Feeds the usage report. */
+  /**
+   * All widget records in [start, end), for every installation. Feeds the usage report.
+   * Our own test questions (DIS-636) are left out and only counted, so the report can say so.
+   */
   getWidgetReportRecords(start: number, end: number): {
     installations: Array<{ id: number; name: string }>;
     questions: WidgetQuestion[];
+    internalTestQuestions: number;
     ratings: WidgetRating[];
     events: Array<{ id: number; installation_id: number; event_type: WidgetEventType; source_url: string | null; ip_hash: string; metadata: string | null; session_id: string | null; user_email: string | null; account: string | null; created_at: number }>;
     articleClicks: WidgetArticleClick[];
@@ -2744,7 +2751,8 @@ export class Repository {
   } {
     const range = [start, end];
     const between = "created_at >= ? AND created_at < ?";
-    const questions = this.db.prepare(`SELECT * FROM widget_questions WHERE ${between} ORDER BY created_at`).all(...range) as WidgetQuestion[];
+    const questions = this.db.prepare(`SELECT * FROM widget_questions WHERE ${between} AND is_internal_test = 0 ORDER BY created_at`).all(...range) as WidgetQuestion[];
+    const internalTestQuestions = (this.db.prepare(`SELECT COUNT(*) AS n FROM widget_questions WHERE ${between} AND is_internal_test = 1`).get(...range) as { n: number }).n;
     const sessions = [...new Set(questions.map((q) => q.session_id).filter((s): s is string => !!s))];
     // Follow-up signals for a question can land after the period ends (e.g. an email sent the next morning),
     // so look up to 24h past the end, restricted to the sessions seen in the period.
@@ -2762,6 +2770,7 @@ export class Repository {
     return {
       installations: this.db.prepare("SELECT id, name FROM widget_installations ORDER BY id").all() as Array<{ id: number; name: string }>,
       questions,
+      internalTestQuestions,
       ratings: this.db.prepare(`SELECT * FROM widget_ratings WHERE ${between} ORDER BY created_at`).all(...range) as WidgetRating[],
       events: this.db.prepare(`SELECT * FROM widget_events WHERE ${between} ORDER BY created_at`).all(...range) as ReturnType<Repository["getWidgetReportRecords"]>["events"],
       articleClicks: this.db.prepare(`SELECT * FROM widget_article_clicks WHERE ${between} ORDER BY created_at`).all(...range) as WidgetArticleClick[],
@@ -2771,7 +2780,7 @@ export class Repository {
       sessionRatings: this.db.prepare(`
         SELECT r.exchange_id, r.installation_id, r.rating FROM widget_ratings r
         JOIN widget_questions q ON q.installation_id = r.installation_id AND q.exchange_id = r.exchange_id
-        WHERE q.created_at >= ? AND q.created_at < ?
+        WHERE q.created_at >= ? AND q.created_at < ? AND q.is_internal_test = 0
       `).all(...range) as Array<{ exchange_id: string; installation_id: number; rating: number }>,
       sessionFollowUps,
       // Emails sent before sessions existed: matched to questions by network (ip_hash) instead,

@@ -9,6 +9,7 @@ import {
 import { renderMarkdown } from "@/lib/markdown-inline";
 import { articleForLink, articlesWithoutLink } from "@/lib/article-links";
 import { withWidgetUtm } from "@/lib/calendly";
+import { WIDGET_TEST_PARAM, WIDGET_TEST_SESSION_PREFIX, isInternalTestSession } from "@/lib/widget-test";
 
 interface ArticleRef {
   id: number;
@@ -55,22 +56,27 @@ interface VisitorContext {
   account: string | null;
 }
 
-function newSessionId(): string {
-  try { return crypto.randomUUID(); } catch { /* insecure context */ }
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+function newSessionId(test: boolean): string {
+  let id: string;
+  try { id = crypto.randomUUID(); } catch { /* insecure context */
+    id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  }
+  return test ? `${WIDGET_TEST_SESSION_PREFIX}${id}` : id;
 }
 
-/** One anonymous session per browser tab and widget key (sessionStorage, like the chat history). */
-function getSessionId(widgetKey: string): string {
+/** One anonymous session per browser tab and widget key (sessionStorage, like the chat history).
+ *  In test mode (`cs_test=1`, DIS-636) the session id starts with `cstest-`, so the server marks
+ *  its questions as our own tests; a tab that already had a normal session starts a test one. */
+function getSessionId(widgetKey: string, test: boolean): string {
   const storageKey = `cs-widget-session-${widgetKey}`;
   try {
     const existing = sessionStorage.getItem(storageKey);
-    if (existing) return existing;
-    const id = newSessionId();
+    if (existing && (!test || isInternalTestSession(existing))) return existing;
+    const id = newSessionId(test);
     sessionStorage.setItem(storageKey, id);
     return id;
   } catch {
-    return newSessionId();
+    return newSessionId(test);
   }
 }
 
@@ -147,11 +153,12 @@ export function ChatEmbed() {
   const widgetKey = searchParams.get("key") ?? "";
   const userEmailParam = searchParams.get("ue");
   const accountParam = searchParams.get("acct");
+  const testMode = searchParams.get(WIDGET_TEST_PARAM) === "1";
   const visitor = useMemo<VisitorContext>(() => ({
-    sessionId: typeof window === "undefined" ? "" : getSessionId(widgetKey),
+    sessionId: typeof window === "undefined" ? "" : getSessionId(widgetKey, testMode),
     userEmail: userEmailParam || null,
     account: accountParam || null,
-  }), [widgetKey, userEmailParam, accountParam]);
+  }), [widgetKey, userEmailParam, accountParam, testMode]);
 
   const [config, setConfig] = useState<WidgetConfig | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);

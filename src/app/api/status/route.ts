@@ -6,7 +6,8 @@ import { getJobState } from "@/lib/jobRunner";
 import { runningJobs } from "@/lib/locks";
 import { isProductFruitsConfigured } from "@/lib/productFruits";
 import { isReportEmailConfigured } from "@/lib/email/reports";
-import { STALE_SENDING_SECONDS } from "@/lib/widget-report-scheduler";
+import { STALE_SENDING_SECONDS, REPORTS_OFF_ALERT_KEY } from "@/lib/widget-report-scheduler";
+import { isSlackAlertConfigured } from "@/lib/alerts/slack";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,7 @@ export async function GET(req: NextRequest) {
 
   const warnings: string[] = [];
   if (recipients > 0 && !reportsEnabled) warnings.push("Widget reports are off (WIDGET_REPORTS_ENABLED != 1) but users expect them");
+  if (recipients > 0 && !reportsEnabled && !isSlackAlertConfigured()) warnings.push("Widget reports are off and SLACK_ALERTS_WEBHOOK_URL is not set, so nobody is told in Slack");
   if (recipients > 0 && reportsEnabled && !isReportEmailConfigured()) warnings.push("Widget reports are on but SendGrid / REPORTS_FROM is not configured");
   if (problems.failed > 0) warnings.push(`${problems.failed} widget report(s) failed in the last 7 days`);
   if (problems.stuck > 0) warnings.push(`${problems.stuck} widget report(s) stuck in 'sending'`);
@@ -85,6 +87,9 @@ export async function GET(req: NextRequest) {
       stuck_sending: problems.stuck,
       hubspot_tickets_last_sync: parse("hubspot_tickets_last_sync"),
       calendly_last_sync: parse("calendly_last_sync"),
+      // Daily Slack alert while the job is off and users expect reports (DIS-636)
+      off_alert_last: parse(REPORTS_OFF_ALERT_KEY),
     },
+    alerts: { slack_configured: isSlackAlertConfigured() },
   });
 }

@@ -22,6 +22,7 @@ import {
   type ReportPeriod, type ReportOptions,
 } from "@/lib/widget-usage-report";
 import { sendReportEmail, isReportEmailConfigured } from "@/lib/email/reports";
+import { sendSlackAlert, isSlackAlertConfigured } from "@/lib/alerts/slack";
 
 const TICK_MS = 60 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
@@ -30,6 +31,8 @@ const MEETING_SYNC_EVERY_SECONDS = 6 * 3600;
 // A row still 'sending' after this long means the process died mid-send (a deploy restarts the
 // container): it is retried like a failure. The email may then arrive twice; a lost report is worse.
 export const STALE_SENDING_SECONDS = 15 * 60;
+/** app_meta key: the last day the "reports are off" alert went out (DIS-636). */
+export const REPORTS_OFF_ALERT_KEY = "widget_reports_off_alert";
 
 export function userReportTimezone(user: Pick<User, "timezone">): string {
   return user.timezone && isValidTimezone(user.timezone) ? user.timezone : DEFAULT_REPORT_TIMEZONE;
@@ -125,30 +128,55 @@ export async function runWidgetReportsTick(log: (m: string) => void = console.lo
 
 /**
  * With the job off, say so loudly if someone is waiting for reports (DIS-358: the first weekly
- * report was skipped silently because the variable was never set in Coolify).
+ * report was skipped silently because the variable was never set in Coolify). Logs an ERROR and
+ * posts to Slack (DIS-636) at most once per UTC day: the day is kept in app_meta, so restarts and
+ * deploys don't repeat it. A failed Slack post is retried on the next hourly check.
  */
-function warnIfReportsExpected(): void {
+export async function alertIfReportsOff(nowMs = Date.now()): Promise<"no_recipients" | "already_alerted" | "alerted" | "logged_only" | "failed"> {
+  let repo: Repository;
   let recipients = 0;
   try {
-    recipients = new Repository(getDb()).listUsersWithWidgetReports().length;
+    repo = new Repository(getDb());
+    recipients = repo.listUsersWithWidgetReports().length;
   } catch (err) {
     console.error("[widget-reports] disabled, and could not check for recipients:", err);
-    return;
+    return "failed";
   }
-  if (recipients > 0) {
-    console.error(
-      `[widget-reports] ERROR: disabled (WIDGET_REPORTS_ENABLED != 1) but ${recipients} user(s) have reports on; ` +
-      "no scheduled report will be sent. Set WIDGET_REPORTS_ENABLED=1 and redeploy."
+  if (recipients === 0) return "no_recipients";
+
+  const day = new Date(nowMs).toISOString().slice(0, 10);
+  let last: { day?: string } = {};
+  try { last = JSON.parse(repo.getAppMeta(REPORTS_OFF_ALERT_KEY) ?? "{}"); } catch { /* */ }
+  if (last.day === day) return "already_alerted";
+
+  const message =
+    `[widget-reports] ERROR: disabled (WIDGET_REPORTS_ENABLED != 1) but ${recipients} user(s) have reports on; ` +
+    "no scheduled report will be sent. Set WIDGET_REPORTS_ENABLED=1 and redeploy.";
+  console.error(message);
+  let result: "alerted" | "logged_only" = "logged_only";
+  if (isSlackAlertConfigured()) {
+    const ok = await sendSlackAlert(
+      `:warning: *CS widget usage reports are off* (customer-success-as): WIDGET_REPORTS_ENABLED is not 1, ` +
+      `but ${recipients} user(s) have reports turned on, so no scheduled report will go out. ` +
+      "Set WIDGET_REPORTS_ENABLED=1 in Coolify and redeploy; missed periods can be sent with \"Send report now\" in Manage Users.",
     );
+    if (!ok) return "failed";
+    result = "alerted";
   } else {
-    console.log("[widget-reports] disabled (WIDGET_REPORTS_ENABLED != 1)");
+    console.error("[widget-reports] SLACK_ALERTS_WEBHOOK_URL is not set, so this was not posted to Slack");
   }
+  repo.setAppMeta(REPORTS_OFF_ALERT_KEY, JSON.stringify({ day, at: Math.floor(nowMs / 1000), recipients, slack: result === "alerted" }));
+  return result;
 }
 
 export function scheduleWidgetReports() {
   if (process.env.NODE_ENV !== "production") return;
   if (process.env.WIDGET_REPORTS_ENABLED !== "1") {
-    warnIfReportsExpected();
+    console.log("[widget-reports] disabled (WIDGET_REPORTS_ENABLED != 1)");
+    // Recipients can turn reports on at any time, so check hourly; the alert itself is daily
+    const check = () => { void alertIfReportsOff(); };
+    check();
+    setInterval(check, TICK_MS);
     return;
   }
   const tick = () => { void runWidgetReportsTick(); };

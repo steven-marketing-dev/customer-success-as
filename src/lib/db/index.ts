@@ -3,6 +3,7 @@ import path from "path";
 import fs from "fs";
 import { hashSync } from "bcryptjs";
 import { isKnowledgeGapAnswer } from "@/lib/widget-gaps";
+import { isInternalTestSession } from "@/lib/widget-test";
 
 // Types
 
@@ -302,6 +303,8 @@ export interface WidgetQuestion {
   user_email: string | null;
   account: string | null;
   status: "ok" | "error" | "unanswered";
+  /** 1 = our own test (DIS-636): kept, but left out of the usage report and analytics. */
+  is_internal_test: number;
   created_at: number;
 }
 
@@ -828,6 +831,7 @@ function initDb(db: Database.Database) {
     "ALTER TABLE widget_hubspot_tickets ADD COLUMN visitor_email TEXT",
     "ALTER TABLE widget_report_sends ADD COLUMN period_end_date TEXT",
     "ALTER TABLE widget_report_sends ADD COLUMN claimed_at INTEGER",
+    "ALTER TABLE widget_questions ADD COLUMN is_internal_test INTEGER NOT NULL DEFAULT 0",
     ...["widget_questions", "widget_ratings", "widget_events", "widget_article_clicks"].flatMap((t) => [
       `ALTER TABLE ${t} ADD COLUMN session_id TEXT`,
       `ALTER TABLE ${t} ADD COLUMN user_email TEXT`,
@@ -882,6 +886,23 @@ function initDb(db: Database.Database) {
       })();
     }
   } catch { /* table may not exist yet */ }
+
+  // Our own production tests (DIS-636): questions from script sessions (`dis<issue>-…`) asked before
+  // the server marked them on insert. Once, so a row someone unmarks by hand stays unmarked.
+  try {
+    if (!db.prepare("SELECT 1 FROM app_meta WHERE key = 'widget_test_backfill'").get()) {
+      const mark = db.prepare("UPDATE widget_questions SET is_internal_test = 1 WHERE id = ?");
+      db.transaction(() => {
+        const rows = db.prepare("SELECT id, session_id FROM widget_questions WHERE session_id LIKE 'dis%' OR session_id LIKE 'cstest-%'")
+          .all() as Array<{ id: number; session_id: string }>;
+        let n = 0;
+        for (const q of rows) if (isInternalTestSession(q.session_id)) { mark.run(q.id); n++; }
+        db.prepare("INSERT INTO app_meta (key, value) VALUES ('widget_test_backfill', ?)").run(JSON.stringify({ at: Math.floor(Date.now() / 1000), marked: n }));
+      })();
+    }
+  } catch (err) {
+    console.error("[db] marking past widget test questions failed:", err);
+  }
 
   // Gap queue (DIS-234): what CS did with a question the widget agent couldn't answer, per
   // normalized question. A newer unanswered question with the same text reopens it.
