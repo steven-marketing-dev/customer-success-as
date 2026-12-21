@@ -11,6 +11,9 @@
  *   data-position="right|left" — which side the panel anchors to (default right)
  *   data-user-email="jane@example.com" — signed-in user's email, shown in usage reports
  *   data-account="Acme Staffing" — signed-in user's account/company, shown in usage reports
+ *
+ * Testing in production: open the host page with ?cs_test=1 and the widget marks its questions as
+ * internal tests, which the usage report and the analytics leave out.
  */
 (function () {
   "use strict";
@@ -47,6 +50,9 @@
   var account = currentScript.getAttribute("data-account");
   if (userEmail) iframeSrc += "&ue=" + encodeURIComponent(userEmail);
   if (account) iframeSrc += "&acct=" + encodeURIComponent(account);
+  try {
+    if (new URLSearchParams(window.location.search).get("cs_test") === "1") iframeSrc += "&cs_test=1";
+  } catch (e) { /* old browser: no test mode */ }
 
   var isOpen = false;
   var container = null;

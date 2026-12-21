@@ -334,6 +334,10 @@ export function buildWidgetUsageReport(repo: Repository, period: ReportPeriod, o
 
   // ─── Availability notes ───────────────────────────────────────────────────
   const notes: string[] = [];
+  // Our own tests in production (DIS-636) are left out of every number and of the CSV
+  if (r.internalTestQuestions > 0) {
+    notes.push(`${r.internalTestQuestions} internal test question${r.internalTestQuestions === 1 ? "" : "s"} excluded.`);
+  }
   notes.push("Follow up: the agent said it didn't know, the answer failed to load, the person marked it Not helpful, or they emailed us or booked a call within a day.");
   notes.push("Answered: the person kept going without any of that.");
   if (v2Partial) notes.push(`Before ${v2Label} we didn't track visits, so for those questions an email counts only if it came from the same network within the hour, and calls aren't linked.`);
