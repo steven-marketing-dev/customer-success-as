@@ -22,7 +22,6 @@ import {
   type ReportPeriod, type ReportOptions,
 } from "@/lib/widget-usage-report";
 import { sendReportEmail, isReportEmailConfigured } from "@/lib/email/reports";
-import { sendSlackAlert, isSlackAlertConfigured } from "@/lib/alerts/slack";
 
 const TICK_MS = 60 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
@@ -128,11 +127,11 @@ export async function runWidgetReportsTick(log: (m: string) => void = console.lo
 
 /**
  * With the job off, say so loudly if someone is waiting for reports (DIS-358: the first weekly
- * report was skipped silently because the variable was never set in Coolify). Logs an ERROR and
- * posts to Slack (DIS-636) at most once per UTC day: the day is kept in app_meta, so restarts and
- * deploys don't repeat it. A failed Slack post is retried on the next hourly check.
+ * report was skipped silently because the variable was never set in Coolify). Logs an ERROR at
+ * most once per UTC day (DIS-636): the day is kept in app_meta, so restarts and deploys don't
+ * repeat it. /api/status shows the same warning.
  */
-export async function alertIfReportsOff(nowMs = Date.now()): Promise<"no_recipients" | "already_alerted" | "alerted" | "logged_only" | "failed"> {
+export function alertIfReportsOff(nowMs = Date.now()): "no_recipients" | "already_alerted" | "logged" | "failed" {
   let repo: Repository;
   let recipients = 0;
   try {
@@ -153,20 +152,8 @@ export async function alertIfReportsOff(nowMs = Date.now()): Promise<"no_recipie
     `[widget-reports] ERROR: disabled (WIDGET_REPORTS_ENABLED != 1) but ${recipients} user(s) have reports on; ` +
     "no scheduled report will be sent. Set WIDGET_REPORTS_ENABLED=1 and redeploy.";
   console.error(message);
-  let result: "alerted" | "logged_only" = "logged_only";
-  if (isSlackAlertConfigured()) {
-    const ok = await sendSlackAlert(
-      `:warning: *CS widget usage reports are off* (customer-success-as): WIDGET_REPORTS_ENABLED is not 1, ` +
-      `but ${recipients} user(s) have reports turned on, so no scheduled report will go out. ` +
-      "Set WIDGET_REPORTS_ENABLED=1 in Coolify and redeploy; missed periods can be sent with \"Send report now\" in Manage Users.",
-    );
-    if (!ok) return "failed";
-    result = "alerted";
-  } else {
-    console.error("[widget-reports] SLACK_ALERTS_WEBHOOK_URL is not set, so this was not posted to Slack");
-  }
-  repo.setAppMeta(REPORTS_OFF_ALERT_KEY, JSON.stringify({ day, at: Math.floor(nowMs / 1000), recipients, slack: result === "alerted" }));
-  return result;
+  repo.setAppMeta(REPORTS_OFF_ALERT_KEY, JSON.stringify({ day, at: Math.floor(nowMs / 1000), recipients }));
+  return "logged";
 }
 
 export function scheduleWidgetReports() {
@@ -174,7 +161,7 @@ export function scheduleWidgetReports() {
   if (process.env.WIDGET_REPORTS_ENABLED !== "1") {
     console.log("[widget-reports] disabled (WIDGET_REPORTS_ENABLED != 1)");
     // Recipients can turn reports on at any time, so check hourly; the alert itself is daily
-    const check = () => { void alertIfReportsOff(); };
+    const check = () => { alertIfReportsOff(); };
     check();
     setInterval(check, TICK_MS);
     return;
