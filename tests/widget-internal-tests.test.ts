@@ -83,25 +83,13 @@ test("a test question still gets its chat context (the widget keeps working in t
   assert.equal(ctx?.earlier.length, 1);
 });
 
-// ─── Daily Slack alert while reports are off (DIS-636) ──────────────────────
+// ─── Daily ERROR while reports are off (DIS-636) ─────────────────────────────
 
-const slackPosts: string[] = [];
-let slackStatus = 200;
-const realFetch = globalThis.fetch;
-globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-  const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
-  if (url.hostname === "hooks.slack.test") {
-    slackPosts.push((JSON.parse(String(init?.body)) as { text: string }).text);
-    return new Response(slackStatus === 200 ? "ok" : "no_service", { status: slackStatus });
-  }
-  return realFetch(input, init);
-};
-
-async function quietly<T>(fn: () => Promise<T>): Promise<{ result: T; errors: string[] }> {
+function quietly<T>(fn: () => T): { result: T; errors: string[] } {
   const errors: string[] = [];
   const original = console.error;
   console.error = (...a: unknown[]) => { errors.push(a.map(String).join(" ")); };
-  try { return { result: await fn(), errors }; } finally { console.error = original; }
+  try { return { result: fn(), errors }; } finally { console.error = original; }
 }
 
 const admin = repo.getUserByUsername("admin")!;
@@ -112,50 +100,23 @@ const DAY2 = Date.UTC(2026, 11, 22, 1);
 function resetAlert(recipients: boolean) {
   db.prepare("DELETE FROM app_meta WHERE key = ?").run(REPORTS_OFF_ALERT_KEY);
   repo.updateUserProfile(admin.id, { email: "owner@example.com", report_7d: recipients });
-  slackPosts.length = 0;
-  slackStatus = 200;
-  process.env.SLACK_ALERTS_WEBHOOK_URL = "https://hooks.slack.test/services/T/B/x";
 }
 
-test("reports off with recipients: one Slack alert and one ERROR per day, also across restarts", async () => {
+test("reports off with recipients: one ERROR per day, also across restarts", () => {
   resetAlert(true);
-  const first = await quietly(() => alertIfReportsOff(DAY1));
-  assert.equal(first.result, "alerted");
+  const first = quietly(() => alertIfReportsOff(DAY1));
+  assert.equal(first.result, "logged");
   assert.ok(first.errors.some((e) => e.includes("ERROR") && e.includes("1 user(s)")));
-  assert.equal(slackPosts.length, 1);
-  assert.match(slackPosts[0], /WIDGET_REPORTS_ENABLED/);
 
   // Hourly checks the same day, and a restart (state is in app_meta, not in memory)
-  const later = await quietly(() => alertIfReportsOff(DAY1_LATER));
+  const later = quietly(() => alertIfReportsOff(DAY1_LATER));
   assert.equal(later.result, "already_alerted");
   assert.equal(later.errors.length, 0);
-  assert.equal(slackPosts.length, 1);
 
-  assert.equal((await quietly(() => alertIfReportsOff(DAY2))).result, "alerted");
-  assert.equal(slackPosts.length, 2);
+  assert.equal(quietly(() => alertIfReportsOff(DAY2)).result, "logged");
 });
 
-test("reports off with nobody waiting: no alert", async () => {
+test("reports off with nobody waiting: no alert", () => {
   resetAlert(false);
-  assert.equal(await alertIfReportsOff(DAY1), "no_recipients");
-  assert.equal(slackPosts.length, 0);
-});
-
-test("a failed Slack post is retried on the next check", async () => {
-  resetAlert(true);
-  slackStatus = 500;
-  assert.equal((await quietly(() => alertIfReportsOff(DAY1))).result, "failed");
-  slackStatus = 200;
-  assert.equal((await quietly(() => alertIfReportsOff(DAY1_LATER))).result, "alerted");
-  assert.equal(slackPosts.length, 2);
-});
-
-test("without the webhook the alert is only the ERROR line, still once a day", async () => {
-  resetAlert(true);
-  delete process.env.SLACK_ALERTS_WEBHOOK_URL;
-  const first = await quietly(() => alertIfReportsOff(DAY1));
-  assert.equal(first.result, "logged_only");
-  assert.ok(first.errors.some((e) => e.includes("SLACK_ALERTS_WEBHOOK_URL is not set")));
-  assert.equal((await quietly(() => alertIfReportsOff(DAY1_LATER))).result, "already_alerted");
-  assert.equal(slackPosts.length, 0);
+  assert.equal(alertIfReportsOff(DAY1), "no_recipients");
 });
